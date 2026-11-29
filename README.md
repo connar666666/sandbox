@@ -1,6 +1,6 @@
 # Agent 沙箱选型与 OpenSandbox Demo
 
-[笔试答案](agent-sandbox-selection.md) 比较 OpenShell 和 OpenSandbox 的选型理由，并说明 OpenCode、Hermes 和 DeepSeek Harness 的实际做法。
+[笔试答案](方聪%20AI%20平台工程师%20笔试题结果/agent-sandbox-selection.md) 比较 OpenShell 和 OpenSandbox 的选型理由，并说明 OpenCode、Hermes 和 DeepSeek Harness 的实际做法。
 
 [Demo](demo.py) 基于 OpenSandbox 的 Deep Agents 示例。Agent 在本机调用模型，文件和命令工具通过 OpenSandbox 在 Docker 容器里运行。Agent 写入并运行一个斐波那契脚本，程序独立校验输出后销毁沙箱。 [上游示例](https://open-sandbox.ai/examples/deep-agents)
 
