@@ -1,15 +1,27 @@
 import os
 from datetime import timedelta
 
+from proxy_compat import sanitize_proxy_env
+
+sanitize_proxy_env()
+
 from deepagents import create_deep_agent
 from langchain_opensandbox import OpenSandboxBackend
 from opensandbox import SandboxSync
 from opensandbox.config.connection_sync import ConnectionConfigSync
+from web_app import model_config
+from langchain_anthropic import ChatAnthropic
+from langchain_openai import ChatOpenAI
 
 
 def main() -> None:
-    if not os.getenv("ANTHROPIC_API_KEY"):
-        raise RuntimeError("Set ANTHROPIC_API_KEY in the Agent process environment.")
+    provider, name, key, url = model_config()
+    if not key:
+        raise RuntimeError("Set MODEL_API_KEY or the provider API key.")
+    options = {"model": name, "api_key": key}
+    if url:
+        options["base_url"] = url
+    model = ChatOpenAI(**options, use_responses_api=False) if provider == "openai" else ChatAnthropic(**options, max_tokens=4096)
 
     connection = ConnectionConfigSync(
         domain=os.getenv("SANDBOX_DOMAIN", "127.0.0.1:8080"),
@@ -25,7 +37,7 @@ def main() -> None:
         print(f"Sandbox ready: {sandbox.id}", flush=True)
         backend = OpenSandboxBackend(sandbox=sandbox, timeout=300)
         agent = create_deep_agent(
-            model="anthropic:claude-sonnet-4-6",
+            model=model,
             tools=[],
             backend=backend,
             system_prompt="Use the sandbox tools to write and execute Python.",

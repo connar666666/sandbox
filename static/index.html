@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sandbox · 对话实验室</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f3ef;color:#242824;font-family:Inter,"PingFang SC",sans-serif}header{padding:25px 5vw;border-bottom:1px solid #d9ddd3;display:flex;justify-content:space-between;align-items:center}h1{font-size:20px;letter-spacing:-.5px;margin:0}small{color:#687366}main{max-width:1300px;margin:auto;padding:36px 4vw;display:grid;grid-template-columns:1.3fr 1fr;gap:28px}section{background:#fff;border:1px solid #dce0d6;border-radius:16px;padding:24px}h2{font-size:15px;margin:0 0 18px;color:#56614f}#chat{min-height:340px;max-height:58vh;overflow:auto}.message{padding:14px 16px;background:#f1f4ec;border-radius:12px;margin-bottom:16px;white-space:pre-wrap;line-height:1.65;overflow-wrap:anywhere}.user{background:#e0ead8;margin-left:30px}textarea{width:100%;padding:14px;border:1px solid #cdd5c7;border-radius:10px;resize:vertical;font:inherit}button{cursor:pointer;border:0;background:#334d2c;color:white;border-radius:8px;padding:11px 18px;font:inherit}button.secondary{background:#e9eee3;color:#334d2c}button:disabled{opacity:.5;cursor:wait}.actions{display:flex;gap:10px;margin-top:12px;align-items:center;flex-wrap:wrap}.modes{display:flex;border:1px solid #cdd5c7;border-radius:8px;overflow:hidden;margin-right:auto}.mode{background:#eef2ea;color:#56614f;padding:10px 14px;border-radius:0;font-size:13px;white-space:nowrap}.mode.on{background:#334d2c;color:#fff}#trace{height:480px;overflow:auto;background:#17201a;color:#d4e4cb;border-radius:10px;padding:16px;font:12px/1.7 "SFMono-Regular",monospace;white-space:pre-wrap;overflow-wrap:anywhere}.runhead{font-weight:700;padding:10px 12px;border-radius:8px;margin:14px 0 6px;font-size:12.5px;line-height:1.7;white-space:pre-wrap}.runhead:first-child{margin-top:0}.m-tools.runhead{background:#233127;color:#b9d8a6}.m-agent.runhead{background:#3a2d14;color:#f2c97d}.event{border-bottom:1px solid #364236;padding:8px 0 8px 10px}.event.m-tools{border-left:3px solid #7fae6b}.event.m-agent{border-left:3px solid #d9a44a}.error{color:#ffb3a7}.answer{color:#9fd3ff}@media(max-width:800px){main{grid-template-columns:1fr}header{gap:20px}#trace{height:300px}}
+</style>
+<header><h1>Sandbox <small> / 对话实验室</small></h1><small id="status">连接中…</small></header>
+<main><section><h2>让 Agent 在沙箱里完成任务</h2><div id="chat"><div class="message">试试让助手编写 Python 脚本、计算数据或操作文件。每轮会创建一个新 Docker 沙箱，完成后自动清理。</div></div>
+<form id="form"><textarea id="prompt" rows="3" required placeholder="写一个 Python 脚本，打印前十个斐波那契数并运行它"></textarea><div class="actions"><div class="modes"><button type="button" class="mode on" data-mode="tools" title="Agent 在服务进程内推理，仅 write_file / execute 等工具调用进入沙箱执行">A · 命令进沙箱</button><button type="button" class="mode" data-mode="agent" title="Agent 进程整体放进沙箱容器运行，推理与工具执行都在容器内">B · Agent 进沙箱</button></div><button id="send">发送任务 ↗</button><button id="example" type="button" class="secondary">运行固定示例</button></div></form></section>
+<section><h2>沙箱执行记录</h2><div id="trace">等待任务。固定示例可在配置模型密钥前验证真实沙箱。</div></section></main>
+<script>
+const chat=document.querySelector('#chat'),trace=document.querySelector('#trace'),prompt=document.querySelector('#prompt');
+let messages=[],execMode='tools',curMode=null;
+function bubble(text,role='assistant'){const el=document.createElement('div');el.className='message '+role;el.textContent=text;chat.append(el);chat.scrollTop=chat.scrollHeight;return el}
+function row(type,text){const el=document.createElement('div');el.className='event '+(curMode==='agent'?'m-agent':'m-tools')+' '+type;el.textContent=type+' · '+(text||'');trace.append(el);trace.scrollTop=trace.scrollHeight}
+function head(item){const agent=curMode==='agent';const el=document.createElement('div');el.className='runhead '+(agent?'m-agent':'m-tools');el.textContent=(agent?'模式 B · Agent 进沙箱\nAgent 进程在沙箱容器内运行，推理与工具直接作用于容器自身（镜像需预装依赖栈）':'模式 A · 命令进沙箱\nAgent 进程在服务端运行，仅 write_file / execute 等工具调用进入沙箱执行')+(item.image?'\n镜像：'+item.image:'');trace.append(el);trace.scrollTop=trace.scrollHeight}
+async function run(mode){
+ const text=prompt.value.trim();if(mode==='chat'&&!text)return;
+ if(mode==='chat'){messages.push({role:'user',content:text});bubble(text,'user');prompt.value=''}
+ trace.textContent='';curMode=null;const answer=bubble('正在创建沙箱…');let answerText='',turnText='',failed=false,cleaned=false;
+ document.querySelectorAll('button').forEach(b=>b.disabled=true);
+ const render=()=>{const t=(answerText?answerText+'\n':'')+turnText;if(t)answer.textContent=t};
+ function event(item){
+  if(item.type==='sandbox'){curMode=item.exec_mode||'tools';head(item);return}
+  if(item.type==='delta'){turnText+=item.text;render();return}
+  if(item.type==='answer'){if(item.text)turnText=item.text;if(turnText){answerText+=(answerText?'\n':'')+turnText;turnText='';render()}if(curMode==='agent')row('answer·沙箱内生成',item.text);return}
+  if(item.type==='error'){failed=true;answer.textContent=item.text;row(item.type,item.text);return}
+  if(item.type==='cleanup'){cleaned=true;row(item.type,'沙箱已销毁 '+(item.sandbox_id||''));return}
+  row(item.type,item.text)}
+ const emit=part=>{let type='message',data='';for(const line of part.split('\n')){if(line.startsWith('event:'))type=line.slice(6).trim();else if(line.startsWith('data:'))data+=line.slice(5).replace(/^ /,'')}if(!data)return;try{const item=JSON.parse(data);if(!item.type)item.type=type;event(item)}catch(e){}};
+ try{const body=mode==='chat'?{mode,messages,exec_mode:execMode}:{mode,messages:[]};
+ const response=await fetch('/api/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});if(!response.ok){throw Error((await response.json()).detail||'请求失败')}
+ const reader=response.body.getReader(),decoder=new TextDecoder();let buffer='';
+ while(true){const {done,value}=await reader.read();buffer+=decoder.decode(value||new Uint8Array(),{stream:!done});const parts=buffer.split('\n\n');buffer=parts.pop();for(const part of parts)emit(part);if(done){if(buffer.trim())emit(buffer);break}}
+ if(turnText){answerText+=(answerText?'\n':'')+turnText;turnText=''}
+ if(!cleaned&&!failed)throw Error('连接已结束，请检查后端清理状态');
+ if(answerText&&mode==='chat')messages.push({role:'assistant',content:answerText});
+ if(!answerText&&!failed)answer.textContent='执行完成，请查看沙箱记录。';
+ }catch(error){answer.textContent=String(error)}finally{document.querySelectorAll('button').forEach(b=>b.disabled=false)}
+}
+document.querySelector('#form').onsubmit=e=>{e.preventDefault();run('chat')};
+document.querySelector('#example').onclick=()=>run('example');
+document.querySelectorAll('.mode').forEach(b=>b.onclick=()=>{execMode=b.dataset.mode;document.querySelectorAll('.mode').forEach(x=>x.classList.toggle('on',x===b))});
+fetch('/health').then(r=>r.json()).then(data=>document.querySelector('#status').textContent=data.model_configured?data.provider+' / '+data.model:'模型待配置 · 可运行固定示例').catch(()=>document.querySelector('#status').textContent='后端连接失败');
+</script>
+</html>

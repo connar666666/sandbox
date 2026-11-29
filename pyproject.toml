@@ -1,0 +1,14 @@
+[project]
+name = "sandbox-chat-demo"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+  "deepagents==0.7.42",
+  "langchain-sandbox-opensandbox==0.1.2",
+  "opensandbox==1.2.1",
+  "langchain-anthropic==1.7.13",
+  "langchain-openai==1.8.5",
+  "fastapi==0.165.0",
+  "uvicorn==0.54.0",
+  "python-dotenv==1.2.4",
+]
