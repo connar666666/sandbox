@@ -37,7 +37,7 @@ class Message(BaseModel):
 
 
 class RunRequest(BaseModel):
-    mode: Literal["chat", "example"] = "chat"
+    mode: Literal["chat", "example", "testfix"] = "chat"
     # tools：Agent 在服务进程内，仅命令进沙箱（默认）
     # agent：Agent 进程整体放进沙箱容器运行
     exec_mode: Literal["tools", "agent"] = "tools"
@@ -146,8 +146,75 @@ def run_agent_inside_sandbox(sandbox: SandboxSync, request: "RunRequest"):
             yield {"type": "output", "text": line}
 
 
+def run_testfix_example(sandbox, request):
+    """原创示例：在沙箱里构造一个失败的测试，观察真实失败、修复、复测通过。
+
+    对应笔试文档中「修好一个仓库的失败测试」的任务闭环：写入 → 执行 →
+    观察失败 → 修复 → 复测。全程由程序断言各阶段结果，不依赖模型，
+    可重复演示。
+    """
+    buggy = (
+        "class Calculator:\n"
+        "    def add(self, a, b):\n"
+        "        return a + b\n"
+        "\n"
+        "    def average(self, numbers):\n"
+        "        # bug: 分母多加了 1\n"
+        "        return sum(numbers) / (len(numbers) + 1)\n"
+    )
+    fixed = buggy.replace(
+        "        # bug: 分母多加了 1\n"
+        "        return sum(numbers) / (len(numbers) + 1)\n",
+        "        return sum(numbers) / len(numbers)\n",
+    )
+    test = (
+        "import unittest\n"
+        "from calc import Calculator\n"
+        "\n"
+        "\n"
+        "class TestCalculator(unittest.TestCase):\n"
+        "    def test_add(self):\n"
+        "        self.assertEqual(Calculator().add(2, 3), 5)\n"
+        "\n"
+        "    def test_average(self):\n"
+        "        self.assertEqual(Calculator().average([2, 4, 6]), 4)\n"
+        "\n"
+        "\n"
+        "if __name__ == \"__main__\":\n"
+        "    unittest.main(verbosity=2)\n"
+    )
+    backend = OpenSandboxBackend(sandbox=sandbox, timeout=60)
+
+    sandbox.files.write_files(
+        [
+            WriteEntry(path="/tmp/calc.py", data=buggy, mode=644),
+            WriteEntry(path="/tmp/test_calc.py", data=test, mode=644),
+        ]
+    )
+    yield {"type": "tool", "text": "write_file /tmp/calc.py（average 分母带 bug）"}
+    yield {"type": "tool", "text": "write_file /tmp/test_calc.py"}
+    yield {"type": "tool", "text": "execute python -m unittest test_calc -v"}
+    first = backend.execute("cd /tmp && python -m unittest test_calc -v")
+    yield {"type": "output", "text": first.output}
+    if first.exit_code == 0 or "FAILED" not in first.output:
+        raise RuntimeError("预期 test_average 失败，但首次运行未出现失败输出，示例数据有误")
+
+    sandbox.files.write_files([WriteEntry(path="/tmp/calc.py", data=fixed, mode=644)])
+    yield {"type": "tool", "text": "write_file /tmp/calc.py（修复：分母改为 len(numbers)）"}
+    yield {"type": "tool", "text": "execute python -m unittest test_calc -v"}
+    second = backend.execute("cd /tmp && python -m unittest test_calc -v")
+    yield {"type": "output", "text": second.output}
+    if second.exit_code != 0 or "OK" not in second.output:
+        raise RuntimeError("修复后测试仍未通过：\n" + second.output)
+    yield {
+        "type": "answer",
+        "text": "原创示例完成：构造失败的测试 → 观察真实失败输出 → 修复 → 复测通过（2 tests OK）。",
+    }
+
+
 def run_events(request):
     sandbox = None
+    failed = False
     try:
         agent_mode = request.mode == "chat" and request.exec_mode == "agent"
         if agent_mode:
@@ -169,6 +236,7 @@ def run_events(request):
             "sandbox_id": sandbox.id,
             "exec_mode": "agent" if agent_mode else "tools",
             "image": image,
+            "ttl_minutes": 10,
         }
         if request.mode == "example":
             backend = OpenSandboxBackend(sandbox=sandbox, timeout=60)
@@ -182,6 +250,9 @@ def run_events(request):
                 raise RuntimeError("沙箱输出校验失败")
             yield {"type": "output", "text": output}
             yield {"type": "answer", "text": "斐波那契脚本已在 Docker 沙箱中执行，输出校验通过。"}
+        elif request.mode == "testfix":
+            for event in run_testfix_example(sandbox, request):
+                yield event
         elif agent_mode:
             for event in run_agent_inside_sandbox(sandbox, request):
                 yield event
@@ -226,6 +297,7 @@ def run_events(request):
                                 content = "\n".join(block.get("text", "") for block in content if isinstance(block, dict))
                             yield {"type": "answer", "text": content}
     except Exception as exc:
+        failed = True
         _, _, key, _ = model_config()
         detail = str(exc)
         if key:
@@ -235,7 +307,12 @@ def run_events(request):
         if sandbox:
             try:
                 sandbox.destroy()
-                yield {"type": "cleanup", "sandbox_id": sandbox.id, "text": "沙箱销毁请求成功"}
+                yield {
+                    "type": "cleanup",
+                    "sandbox_id": sandbox.id,
+                    "reason": "error" if failed else "done",
+                    "text": "沙箱销毁请求成功",
+                }
             except Exception:
                 yield {"type": "error", "text": "沙箱清理失败，将在十分钟 TTL 到期后回收"}
             finally:

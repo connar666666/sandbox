@@ -8,26 +8,34 @@
 </style>
 <header><h1>Sandbox <small> / 对话实验室</small></h1><small id="status">连接中…</small></header>
 <main><section><h2>让 Agent 在沙箱里完成任务</h2><div id="chat"><div class="message">试试让助手编写 Python 脚本、计算数据或操作文件。每轮会创建一个新 Docker 沙箱，完成后自动清理。</div></div>
-<form id="form"><textarea id="prompt" rows="3" required placeholder="写一个 Python 脚本，打印前十个斐波那契数并运行它"></textarea><div class="actions"><div class="modes"><button type="button" class="mode on" data-mode="tools" title="Agent 在服务进程内推理，仅 write_file / execute 等工具调用进入沙箱执行">A · 命令进沙箱</button><button type="button" class="mode" data-mode="agent" title="Agent 进程整体放进沙箱容器运行，推理与工具执行都在容器内">B · Agent 进沙箱</button></div><button id="send">发送任务 ↗</button><button id="example" type="button" class="secondary">运行固定示例</button></div></form></section>
-<section><h2>沙箱执行记录</h2><div id="trace">等待任务。固定示例可在配置模型密钥前验证真实沙箱。</div></section></main>
+<form id="form"><textarea id="prompt" rows="3" required placeholder="写一个 Python 脚本，打印前十个斐波那契数并运行它"></textarea><div class="actions"><div class="modes"><button type="button" class="mode on" data-mode="tools" title="Agent 在服务进程内推理，仅 write_file / execute 等工具调用进入沙箱执行">A · 命令进沙箱</button><button type="button" class="mode" data-mode="agent" title="Agent 进程整体放进沙箱容器运行，推理与工具执行都在容器内">B · Agent 进沙箱</button></div><button id="send">发送任务 ↗</button><button id="example" type="button" class="secondary" title="基于官方 Deep Agents 示例的任务：写斐波那契脚本并在沙箱内独立校验输出">官方示例</button><button id="testfix" type="button" class="secondary" title="原创任务：在沙箱里构造失败的测试，观察真实失败输出、修复并复测通过">原创示例 · 修一个失败的测试</button></div></form></section>
+<section><h2>沙箱执行记录</h2><div id="trace">等待任务。两个示例均无需模型密钥：官方示例（斐波那契校验）、原创示例（修一个失败的测试）。</div></section></main>
 <script>
 const chat=document.querySelector('#chat'),trace=document.querySelector('#trace'),prompt=document.querySelector('#prompt');
-let messages=[],execMode='tools',curMode=null;
+let messages=[],execMode='tools',curMode=null,stagesEl=null,stageSet=new Set();
+const STAGES=['创建','就绪','执行','取回','回收'];
+function setStages(){if(stagesEl)stagesEl.textContent='生命周期：'+STAGES.map(s=>stageSet.has(s)?s+' ✓':s).join(' → ')+'　　兜底 TTL：10 分钟（客户端异常退出时由平台到期回收）'}
+function markStage(s){if(!stageSet.has(s)){stageSet.add(s);setStages()}}
 function bubble(text,role='assistant'){const el=document.createElement('div');el.className='message '+role;el.textContent=text;chat.append(el);chat.scrollTop=chat.scrollHeight;return el}
 function row(type,text){const el=document.createElement('div');el.className='event '+(curMode==='agent'?'m-agent':'m-tools')+' '+type;el.textContent=type+' · '+(text||'');trace.append(el);trace.scrollTop=trace.scrollHeight}
-function head(item){const agent=curMode==='agent';const el=document.createElement('div');el.className='runhead '+(agent?'m-agent':'m-tools');el.textContent=(agent?'模式 B · Agent 进沙箱\nAgent 进程在沙箱容器内运行，推理与工具直接作用于容器自身（镜像需预装依赖栈）':'模式 A · 命令进沙箱\nAgent 进程在服务端运行，仅 write_file / execute 等工具调用进入沙箱执行')+(item.image?'\n镜像：'+item.image:'');trace.append(el);trace.scrollTop=trace.scrollHeight}
+function head(item){const agent=curMode==='agent';const el=document.createElement('div');el.className='runhead '+(agent?'m-agent':'m-tools');
+ const t=document.createElement('div');t.textContent=agent?'模式 B · Agent 进沙箱：Agent 进程在容器内运行，推理与工具直接作用于容器自身'+(item.image?'（镜像 '+item.image+'）':''):'模式 A · 命令进沙箱：Agent 在服务端运行，仅工具调用进入沙箱执行'+(item.image?'（镜像 '+item.image+'）':'');
+ const r=document.createElement('div');r.textContent=agent?'沙箱侧管理：Agent 进程本身 · 推理与工具执行 · 模型凭据（经环境注入）· 实例生命周期\n应用侧管理：仅编排——创建沙箱 · 注入配置 · 流式读取事件 · 请求回收':'应用侧管理：Agent 推理循环 · 模型调用与凭据 · 多轮会话 · 沙箱创建与回收时机\n沙箱侧管理：工作区文件 · 命令执行与隔离 · 实例生命周期（端口 · 网络策略 · TTL 兜底）';
+ stagesEl=document.createElement('div');el.append(t,r,stagesEl);trace.append(el);trace.scrollTop=trace.scrollHeight;setStages()}
 async function run(mode){
  const text=prompt.value.trim();if(mode==='chat'&&!text)return;
  if(mode==='chat'){messages.push({role:'user',content:text});bubble(text,'user');prompt.value=''}
- trace.textContent='';curMode=null;const answer=bubble('正在创建沙箱…');let answerText='',turnText='',failed=false,cleaned=false;
+ trace.textContent='';curMode=null;stageSet=new Set();stagesEl=null;const answer=bubble('正在创建沙箱…');let answerText='',turnText='',failed=false,cleaned=false;
  document.querySelectorAll('button').forEach(b=>b.disabled=true);
  const render=()=>{const t=(answerText?answerText+'\n':'')+turnText;if(t)answer.textContent=t};
  function event(item){
-  if(item.type==='sandbox'){curMode=item.exec_mode||'tools';head(item);return}
-  if(item.type==='delta'){turnText+=item.text;render();return}
-  if(item.type==='answer'){if(item.text)turnText=item.text;if(turnText){answerText+=(answerText?'\n':'')+turnText;turnText='';render()}if(curMode==='agent')row('answer·沙箱内生成',item.text);return}
+  if(item.type==='sandbox'){curMode=item.exec_mode||'tools';head(item);markStage('创建');markStage('就绪');return}
+  if(item.type==='delta'){turnText+=item.text;render();markStage('取回');return}
+  if(item.type==='answer'){if(item.text)turnText=item.text;if(turnText){answerText+=(answerText?'\n':'')+turnText;turnText='';render()}if(curMode==='agent'){markStage('取回');row('answer·沙箱内生成',item.text)}return}
   if(item.type==='error'){failed=true;answer.textContent=item.text;row(item.type,item.text);return}
-  if(item.type==='cleanup'){cleaned=true;row(item.type,'沙箱已销毁 '+(item.sandbox_id||''));return}
+  if(item.type==='cleanup'){cleaned=true;markStage('回收');row(item.type,'沙箱已销毁 '+(item.sandbox_id||'')+(item.reason==='error'?'（失败路径，同样主动回收）':''));return}
+  if(item.type==='tool')markStage('执行');
+  if(item.type==='output')markStage('取回');
   row(item.type,item.text)}
  const emit=part=>{let type='message',data='';for(const line of part.split('\n')){if(line.startsWith('event:'))type=line.slice(6).trim();else if(line.startsWith('data:'))data+=line.slice(5).replace(/^ /,'')}if(!data)return;try{const item=JSON.parse(data);if(!item.type)item.type=type;event(item)}catch(e){}};
  try{const body=mode==='chat'?{mode,messages,exec_mode:execMode}:{mode,messages:[]};
@@ -42,7 +50,8 @@ async function run(mode){
 }
 document.querySelector('#form').onsubmit=e=>{e.preventDefault();run('chat')};
 document.querySelector('#example').onclick=()=>run('example');
+document.querySelector('#testfix').onclick=()=>run('testfix');
 document.querySelectorAll('.mode').forEach(b=>b.onclick=()=>{execMode=b.dataset.mode;document.querySelectorAll('.mode').forEach(x=>x.classList.toggle('on',x===b))});
-fetch('/health').then(r=>r.json()).then(data=>document.querySelector('#status').textContent=data.model_configured?data.provider+' / '+data.model:'模型待配置 · 可运行固定示例').catch(()=>document.querySelector('#status').textContent='后端连接失败');
+fetch('/health').then(r=>r.json()).then(data=>document.querySelector('#status').textContent=data.model_configured?data.provider+' / '+data.model:'模型待配置 · 可运行示例').catch(()=>document.querySelector('#status').textContent='后端连接失败');
 </script>
 </html>

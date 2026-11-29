@@ -18,7 +18,12 @@ docker compose up --build
 - **模式 A · 命令进沙箱**：Agent（deepagents 推理循环）运行在服务进程里，只有 `write_file` / `execute` 等工具调用进入沙箱执行，沙箱用轻量镜像（默认 `python:3.12-alpine`）。
 - **模式 B · Agent 进沙箱**：Agent 进程整体放进沙箱容器运行（`[agent_runner.py](agent_runner.py)` 被写入容器并在其内执行），LLM 调用与工具执行都发生在容器内，工具直接操作容器文件系统；沙箱镜像需预装依赖栈（默认复用 compose 构建的 `sandbox-web:latest`，可用 `AGENT_SANDBOX_IMAGE` 覆盖）。
 
-「沙箱执行记录」面板会标注本次运行的方式、说明与镜像，两种方式用不同颜色区分。"运行固定示例"不需要模型密钥，可以直接验证沙箱链路；对话模式需要在 `.env` 中配置 `MODEL_PROVIDER`、`MODEL_NAME`、`MODEL_API_KEY`（可选 `MODEL_BASE_URL`）。
+「沙箱执行记录」面板每次运行会显示：模式头（含应用侧/沙箱侧各自管理的内容，两种模式对比着看）、生命周期进度（创建 → 就绪 → 执行 → 取回 → 回收，随事件逐步点亮）、兜底 TTL 标注，以及成功/失败路径是否都完成了主动回收。页面提供两个无需模型密钥的示例：
+
+- **官方示例**：基于 OpenSandbox 官方 Deep Agents 示例的斐波那契任务，在沙箱内独立校验输出。
+- **原创示例（修一个失败的测试）**：在沙箱里写入带 bug 的 `calc.py` 与 `test_calc.py`，运行单测观察到真实失败输出，修复后复测通过——写入 → 执行 → 观察失败 → 修复 → 复测的完整闭环，全程由程序断言，可重复演示。
+
+对话模式需要在 `.env` 中配置 `MODEL_PROVIDER`、`MODEL_NAME`、`MODEL_API_KEY`（可选 `MODEL_BASE_URL`）。
 
 ## 方式二：本机运行
 
